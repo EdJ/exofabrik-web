@@ -2,8 +2,9 @@
    and paused while the tab is hidden. Each layer registers a tick that receives the elapsed seconds.
    With reduce motion on, the layers draw one still frame (and again after a resize) and nothing moves. */
 {
-const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false;
-const calm = () => RM.matches && !played;
+const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false, paused = false;
+/* the page holds still when paused, or with reduce motion on until a visitor presses play */
+const calm = () => paused || (RM.matches && !played);
 window.__anim = f => ticks.push(f);
 function loop(now) {
   if (calm()) { running = false; return; }
@@ -18,7 +19,8 @@ function start() { if (calm()) { still(); return; } if (!running) { running = tr
 RM.addEventListener('change', start);
 addEventListener('resize', () => { if (calm()) { clearTimeout(st); st = setTimeout(still, 250); } });
 window.__still = still;
-window.__play = () => { played = true; start(); };
+window.__play = () => { played = true; paused = false; start(); };
+window.__pause = () => { paused = true; };
 window.__calm = calm;
 /* start once every layer's script has run and registered its tick */
 if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start); else start();
@@ -424,73 +426,124 @@ let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() 
 size();
 window.__anim(dt => { T += dt; if (!N) size(); frame(); });
 }
-/* play: with reduce motion on the page holds still, and this button lets a visitor choose to see it move.
-   The ring and the play sign are agents on a 2 px grid, like the mark. Once pressed, the agents drift apart and fade, and the button goes. */
+/* motion controls. Two buttons share one icon made of agents: a play sign in a ring.
+   - #play sits just above the wordmark and is shown only with reduce motion on, while the page holds still.
+   - #motion sits top right while the page moves: a plain pause sign. Pausing stops everything at once, and agents fly up
+     out of EXO and gather into the play icon there. Playing sends them back into EXO, as #play does.
+   Flights cross the page, so they are drawn on a temporary full-screen layer. */
 {
-const btn = document.getElementById('play'), cv = btn.querySelector('canvas'), c = cv.getContext('2d'), RM = matchMedia('(prefers-reduced-motion: reduce)');
-/* the canvas is 240 px square, centred on the 56 px button, so the agents have room to drift */
-const S = 240, C = S / 2, d = Math.min(3, devicePixelRatio || 1);
+const RM = matchMedia('(prefers-reduced-motion: reduce)'), d = Math.min(3, devicePixelRatio || 1);
+const TONES = ['#E7E4DB', '#8A877E', '#D4421A'], IN_MS = 5600, OUT_MS = 2800;
 const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-const r = rng(77), P = [];
-/* at rest the dither is tight: the ring is a band one or two cells deep at radius 23, the play sign a solid-reading triangle */
-for (let i = 0; i < 360; i++) { const a = r() * 6.283, rad = 23 + (r() + r() - 1) * 1.1; P.push({ x: C + Math.cos(a) * rad, y: C + Math.sin(a) * rad, tone: r() < .78 ? 0 : 1 }); }
-/* the play sign: a triangle pointing right, set a little right of centre so it looks centred */
-for (let i = 0; i < 280; i++) {
-  let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
-  const ax = C - 7, ay = C - 12, bx = C - 7, by = C + 12, cx = C + 13, cy = C;
-  P.push({ x: ax + u * (bx - ax) + v * (cx - ax), y: ay + u * (by - ay) + v * (cy - ay), tone: r() < .85 ? 0 : 1 });
+
+/* the play icon's agents, centred on 0,0: a ring one or two cells deep at radius 23 and a triangle pointing right.
+   Each also carries its own departure time, flight time, curve and flicker for the flights */
+function iconPoints(seed) {
+  const r = rng(seed), P = [];
+  for (let i = 0; i < 360; i++) { const a = r() * 6.283, rad = 23 + (r() + r() - 1) * 1.1; P.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad, tone: r() < .78 ? 0 : 1 }); }
+  for (let i = 0; i < 280; i++) {
+    let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    P.push({ x: -7 + v * 20, y: -12 + u * 24 + v * 12, tone: r() < .85 ? 0 : 1 });
+  }
+  for (const p of P) { if (r() < 1 / 30) p.tone = 2; p.dl = r() * .55; p.dur = .3 + r() * .15; p.bend = (r() - .5) * .7; p.ph = r() * 6.283; p.fr = 2 + r() * 6; p.lo = .3 + r() * .4; }
+  return P;
 }
-/* once pressed, the agents leave the button one by one and fly down into EXO, joining its swarm.
-   Each has its own departure time, flight time, curve and flicker; the icon thins out as they go */
-for (const p of P) {
-  if (r() < 1 / 30) p.tone = 2;
-  p.dl = r() * .55; p.dur = .3 + r() * .15; p.bend = (r() - .5) * .7; p.ph = r() * 6.283; p.fr = 2 + r() * 6; p.lo = .3 + r() * .4;
+const snap = v => Math.round(v / 2) * 2;
+function drawIcon(c, P, cx, cy) { for (let t = 0; t < 3; t++) { c.fillStyle = TONES[t]; for (const p of P) if (p.tone === t) c.fillRect(snap(cx + p.x), snap(cy + p.y), 1.5, 1.5); } }
+/* the pause sign: two bars of agents on the same 2 px grid, bone, no ring */
+function drawPause(c, cx, cy) { c.fillStyle = TONES[0]; for (const bx of [-7, 3]) for (let x = 0; x < 4; x += 2) for (let y = -9; y < 9; y += 2) c.fillRect(snap(cx + bx + x), snap(cy + y), 1.5, 1.5); }
+
+/* a button's own canvas: 240 px square centred on it, so a drawn icon is never clipped */
+function face(btn) {
+  const cv = btn.querySelector('canvas'), c = cv.getContext('2d'), S = 240;
+  const clear = () => { cv.width = cv.height = Math.round(S * d); c.setTransform(d, 0, 0, d, 0, 0); };
+  return { icon(P) { clear(); drawIcon(c, P, S / 2, S / 2); }, pause() { clear(); drawPause(c, S / 2, S / 2); }, none() { clear(); } };
 }
-const TONES = ['#E7E4DB', '#8A877E', '#D4421A'];
-function draw() {
-  c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, S, S);
-  for (let t = 0; t < 3; t++) { c.fillStyle = TONES[t]; for (const p of P) if (p.tone === t) c.fillRect(Math.round(p.x / 2) * 2, Math.round(p.y / 2) * 2, 1.5, 1.5); }
-}
-function fit() { cv.width = cv.height = Math.round(S * d); draw(); }
-function show() { btn.hidden = !window.__calm(); if (!btn.hidden) fit(); }
-btn.addEventListener('click', () => {
-  window.__play(); btn.disabled = true; btn.style.cursor = 'default';
-  /* the flight crosses the page, so it is drawn on a temporary full-screen layer */
+function centre(btn) { const b = btn.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }
+
+/* one flight on a full-screen layer. dir 'in': from the icon into EXO, fading as each agent settles.
+   dir 'out': from EXO to the icon, appearing as each leaves EXO and staying once it lands. Returns a cancel function. */
+function fly(P, at, dir, ms, done) {
   const ov = document.createElement('canvas'), o = ov.getContext('2d'), VW = innerWidth, VH = innerHeight;
   Object.assign(ov.style, { position: 'fixed', left: 0, top: 0, width: VW + 'px', height: VH + 'px', pointerEvents: 'none', zIndex: 4 });
-  ov.width = Math.round(VW * d); ov.height = Math.round(VH * d); document.body.appendChild(ov);
-  const br = btn.getBoundingClientRect(), ox = br.left + br.width / 2 - C, oy = br.top + br.height / 2 - C;
-  for (const p of P) {
-    const tg = window.__exoHome() || { x: ox + C, y: oy + C + 160 };
-    p.sx = ox + p.x; p.sy = oy + p.y; p.tx = tg.x; p.ty = tg.y;
-    const dx = p.tx - p.sx, dy = p.ty - p.sy, len = Math.hypot(dx, dy) || 1;
-    /* each path bows to one side and lifts a little first, so the agents peel away rather than drop straight down */
-    p.qx = (p.sx + p.tx) / 2 - dy / len * p.bend * len; p.qy = (p.sy + p.ty) / 2 + dx / len * p.bend * len - len * .18;
-  }
-  cv.style.visibility = 'hidden';
-  const fly = k => {
+  ov.setAttribute('aria-hidden', 'true'); ov.width = Math.round(VW * d); ov.height = Math.round(VH * d); document.body.appendChild(ov);
+  const R = P.map(p => {
+    const home = { x: at.x + p.x, y: at.y + p.y }, ex = window.__exoHome() || { x: at.x, y: at.y + 160 };
+    const a = dir === 'in' ? home : ex, b = dir === 'in' ? ex : home, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    /* each path bows to one side and lifts a little first, so the agents peel away rather than drop straight */
+    return { p, ax: a.x, ay: a.y, bx: b.x, by: b.y, qx: (a.x + b.x) / 2 - dy / len * p.bend * len, qy: (a.y + b.y) / 2 + dx / len * p.bend * len - len * .18 };
+  });
+  let t0 = 0, raf = 0, live = true;
+  const frame = k => {
     o.setTransform(d, 0, 0, d, 0, 0); o.clearRect(0, 0, VW, VH);
     for (let t = 0; t < 3; t++) {
       o.fillStyle = TONES[t];
-      for (const p of P) {
-        if (p.tone !== t) continue;
-        let x = p.sx, y = p.sy, al = 1;
-        if (k >= p.dl) {
-          const u = Math.min(1, (k - p.dl) / p.dur); if (u >= 1) continue;
+      for (const f of R) {
+        const p = f.p; if (p.tone !== t) continue;
+        let x, y, al = 1;
+        const u = Math.max(0, Math.min(1, (k - p.dl) / p.dur));
+        if (k < p.dl) { if (dir === 'out') continue; x = f.ax; y = f.ay; }
+        else if (u >= 1) { if (dir === 'in') continue; x = f.bx; y = f.by; }
+        else {
           const e = u * u * (3 - 2 * u), w = 1 - e;
-          x = w * w * p.sx + 2 * w * e * p.qx + e * e * p.tx; y = w * w * p.sy + 2 * w * e * p.qy + e * e * p.ty;
-          /* in flight each agent's brightness wanders at its own rate; it fades as it settles into EXO */
-          al = (p.lo + (1 - p.lo) * (.5 + .5 * Math.sin(u * p.fr * 6.283 + p.ph))) * Math.min(1, (1 - u) / .3);
+          x = w * w * f.ax + 2 * w * e * f.qx + e * e * f.bx; y = w * w * f.ay + 2 * w * e * f.qy + e * e * f.by;
+          /* in flight each agent's brightness wanders at its own rate */
+          al = (p.lo + (1 - p.lo) * (.5 + .5 * Math.sin(u * p.fr * 6.283 + p.ph))) * (dir === 'in' ? Math.min(1, (1 - u) / .3) : Math.min(1, u / .3) * .6 + (u > .85 ? .4 * (u - .85) / .15 : 0));
         }
-        o.globalAlpha = al; o.fillRect(Math.round(x / 2) * 2, Math.round(y / 2) * 2, 1.5, 1.5);
+        o.globalAlpha = al; o.fillRect(snap(x), snap(y), 1.5, 1.5);
       }
     }
     o.globalAlpha = 1;
   };
-  let t0 = 0; const go = now => { t0 = t0 || now; const k = Math.min(1, (now - t0) / 5600); window.__pk = k; fly(k); if (k < 1) requestAnimationFrame(go); else { ov.remove(); btn.remove(); } };
-  requestAnimationFrame(go);
-}, { once: true });
-RM.addEventListener('change', () => { if (btn.isConnected) show(); });
+  const go = now => { if (!live) return; t0 = t0 || now; const k = Math.min(1, (now - t0) / ms); window.__pk = k; frame(k); if (k < 1) raf = requestAnimationFrame(go); else { ov.remove(); live = false; done && done(); } };
+  raf = requestAnimationFrame(go);
+  return () => { if (!live) return; live = false; cancelAnimationFrame(raf); ov.remove(); };
+}
+
+const play = document.getElementById('play'), motion = document.getElementById('motion');
+const P = iconPoints(77), playFace = face(play), motionFace = face(motion);
+let cancel = null, state = 'pause';
+function setMotion(s) {
+  state = s;
+  motion.setAttribute('aria-label', s === 'pause' ? 'Pause the animation' : 'Play the animation');
+  if (s === 'pause') motionFace.pause(); else if (s === 'play') motionFace.icon(P); else motionFace.none();
+}
+
+/* the top-right control */
+motion.addEventListener('click', () => {
+  if (cancel) { cancel(); cancel = null; }
+  if (state === 'pause' || state === 'flying-in') {
+    /* pause: everything stops now; the agents gather into the play icon (instantly with reduce motion on) */
+    window.__pause();
+    if (RM.matches) { setMotion('play'); return; }
+    setMotion('gathering'); motion.setAttribute('aria-label', 'Play the animation');
+    cancel = fly(P, centre(motion), 'out', OUT_MS, () => { cancel = null; setMotion('play'); });
+  } else {
+    /* play: everything moves again; the icon's agents fly back into EXO */
+    window.__play();
+    setMotion('flying-in'); motion.setAttribute('aria-label', 'Pause the animation');
+    cancel = fly(P, centre(motion), 'in', IN_MS, () => { cancel = null; setMotion('pause'); });
+  }
+});
+
+/* the reduce-motion play button above the wordmark */
+function show() {
+  const calm = window.__calm();
+  play.hidden = !calm || play.dataset.used === '1';
+  motion.hidden = !play.hidden;
+  if (!play.hidden) playFace.icon(P);
+  if (!motion.hidden && state === 'pause') setMotion('pause');
+}
+play.addEventListener('click', () => {
+  const hadFocus = document.activeElement === play;
+  play.dataset.used = '1'; window.__play();
+  const at = centre(play); play.hidden = true;
+  /* the top-right control takes over, and takes the focus with it */
+  motion.hidden = false; setMotion('flying-in'); motion.setAttribute('aria-label', 'Pause the animation');
+  if (hadFocus) motion.focus();
+  cancel = fly(P, at, 'in', IN_MS, () => { cancel = null; setMotion('pause'); });
+});
+RM.addEventListener('change', show);
 show();
 }
 /* favicon: the mark, live and small, on a dark tile. It runs on the shared clock, so it moves only while this tab

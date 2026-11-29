@@ -27,35 +27,33 @@
 @font-face{font-family:'Archivo Expanded';src:url(/fonts/archivo-expanded-600.woff2) format('woff2');font-weight:600;font-display:swap}
 :root{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:#06070B;color:#E7E4DB;overflow:hidden}
+html,body{margin:0;height:100%;background:#06070B;color:#E7E4DB;overflow-x:hidden}
 #sky{position:fixed;inset:0;width:100%;height:100%;display:block}
-main{position:relative;z-index:1;height:100%;display:grid;place-content:center;gap:clamp(4px,1.2vw,14px);padding-inline:max(4vw,16px,env(safe-area-inset-left,0px));justify-items:center;text-align:center}
+main{position:relative;z-index:1;min-height:100%;display:grid;place-content:center;gap:clamp(4px,1.2vw,14px);padding-inline:max(4vw,16px,env(safe-area-inset-left,0px));justify-items:center;text-align:center}
 #cv{display:block;width:min(1500px,92vw);aspect-ratio:1600/620}
 h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.sig{color:#D4421A}
+.sig{color:#D8461D}
 .tag{margin:0;font:600 clamp(13px,1.35vw,19px)/1.2 'Archivo Expanded',sans-serif;letter-spacing:.28em;text-transform:uppercase;color:#B8B4AA;margin-top:calc(-1 * clamp(20px,5vw,80px))}
 
 .mk{display:block}
 .v{display:none}
-body[data-v=a] .v-a,body[data-v=b] .v-b,body[data-v=c] .v-c,body[data-v=d] .v-d{display:block}
-.mk-a{position:fixed;z-index:2;left:max(4vw,20px,env(safe-area-inset-left,0px));top:max(20px,env(safe-area-inset-top,0px));width:56px;height:56px}
-.mk-b{position:absolute;left:50%;width:110px;height:110px;transform:translate(-50%,-100%);top:calc(var(--top,.39) * 100% - clamp(8px,1.2vw,18px))}
 .hero{position:relative;width:min(1500px,92vw)}
 .hero #cv{width:100%}
-.mk-c{position:absolute;width:auto;aspect-ratio:1;height:calc(var(--asc,.22) * 100% * 1.3);top:calc(var(--top,.39) * 100% - var(--asc,.22) * 100% * .15);left:calc(var(--ex,.17) * 100% - var(--asc,.22) * min(1500px,92vw) * 0.3875 * 1.3 - 6px)}
-.mk-d{position:fixed;z-index:0;right:5vw;top:3vh;width:clamp(200px,22vw,330px);height:auto;aspect-ratio:1;opacity:.85}
-@keyframes march{to{stroke-dashoffset:-8}}
 #launch{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
-body[data-v=e1] .v-d,body[data-v=e2] .v-d,body[data-v=e3] .v-e{display:block}
+body[data-v=e3] .v-e{display:block}
 .mk-e{position:fixed;z-index:0;right:7vw;bottom:16vh;width:clamp(130px,12vw,190px);height:auto;aspect-ratio:1}
 /* phone: EXO over FABRIK, left-aligned, centred in the top half; the planet, mark and fleet hold the bottom half.
    The bottom padding balances the halo room the canvas keeps above EXO. */
-@media(max-width:600px){main{height:50%;place-content:center stretch;justify-items:start;text-align:left;padding-top:env(safe-area-inset-top,0px);padding-bottom:10vw}.hero{width:100%}.tag{margin-top:clamp(4px,1.5vh,12px)}}
+@media(max-width:600px){main{min-height:50%;height:auto;place-content:center stretch;justify-items:start;text-align:left;padding-top:env(safe-area-inset-top,0px);padding-bottom:10vw}.hero{width:100%}.tag{margin-top:clamp(4px,1.5vh,12px)}}
 
 /* play, shown only with reduce motion on: a play sign in a ring, both drawn as dithered agents */
+#play,#motion{padding:0;border:0;border-radius:50%;background:none;overflow:visible;cursor:pointer;-webkit-tap-highlight-color:transparent;width:56px;height:56px}
 #play{position:absolute;z-index:3;left:50%;margin-left:-28px;top:calc(var(--top,.39) * 100% - 56px - clamp(28px,5vw,64px));width:56px;height:56px;padding:0;border:0;border-radius:50%;background:none;overflow:visible;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#play canvas{position:absolute;left:50%;top:50%;width:240px;height:240px;margin:-120px 0 0 -120px;pointer-events:none}
-#play:focus-visible{outline:1px solid #D4421A;outline-offset:4px}
+#play canvas,#motion canvas{position:absolute;left:50%;top:50%;width:240px;height:240px;margin:-120px 0 0 -120px;pointer-events:none}
+#play:focus-visible,#motion:focus-visible{outline:2px solid #E7E4DB;outline-offset:4px}
+/* the pause and play control, top right while the page moves */
+#motion{position:fixed;z-index:5;top:max(12px,calc(env(safe-area-inset-top,0px) + 8px));right:max(12px,calc(env(safe-area-inset-right,0px) + 8px))}
+#motion:hover canvas{filter:brightness(1.15)}
 /* phone: on the text's left edge, just above EXO */
 @media(max-width:600px){#play{left:0;margin-left:0;top:calc(var(--top,.3) * 100% - 56px - 20px)}}
 </style>
@@ -66,11 +64,12 @@ body[data-v=e1] .v-d,body[data-v=e2] .v-d,body[data-v=e3] .v-e{display:block}
 <canvas id="launch" aria-hidden="true"></canvas>
 <canvas class="mk mk-e v v-e m2" data-s="260" data-cell="2" aria-hidden="true"></canvas>
 
+<button id="motion" type="button" aria-label="Pause the animation" hidden><canvas aria-hidden="true"></canvas></button>
 <main>
   <h1>EXOFABRIK</h1>
   <div class="hero"><button id="play" type="button" aria-label="Play the animation" hidden><canvas aria-hidden="true"></canvas></button>
   <noscript><img class="still" src="/wordmark.png" width="1325" height="513" alt="EXOFABRIK"></noscript>
-  <canvas id="cv" role="img" aria-label="EXOFABRIK. EXO is a moving dithered swarm of agent points beside the solid letters of FABRIK; the fleet rises from the planet into the mark."></canvas></div>
+  <canvas id="cv" aria-hidden="true"></canvas></div>
   <p class="tag"><span class="sig">Fleets</span>, not seats</p>
 </main>
 <script src="/main.js"></script>
