@@ -546,7 +546,7 @@ const P = iconPoints(77), playFace = face(play), motionFace = face(motion);
    EXO; on pause they fly up to form the ring and fill the triangle while the bars' agents slide into it. Play reverses it. */
 const RING = P.slice(0, 360), GLYPH = P.slice(360);
 const STAY = GLYPH.slice(0, 160), FLYERS = [...RING, ...GLYPH.slice(160)], STAY_SET = new Set(STAY);
-{ const r = rng(91); STAY.forEach((p, i) => { p.px = (i % 2 ? 3 : -8) + r() * 5; p.py = -10 + r() * 20; p.mdl = r() * .35; p.mdur = .35 + r() * .25; }); }
+{ const r = rng(91); STAY.forEach((p, i) => { p.px = (i % 2 ? 5 : -10) + r() * 5; p.py = -10 + r() * 20; p.mdl = r() * .35; p.mdur = .35 + r() * .25; }); }
 const PAUSE_SHAPE = STAY.map(p => ({ x: p.px, y: p.py, tone: p.tone }));
 let restT = 0;
 /* at rest the pause sign's agents shift in place like EXO's, each orbiting its own spot at its own speed (about 1 in 8
