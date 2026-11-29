@@ -521,8 +521,7 @@ motion.addEventListener('click', () => {
   if (cancel) { cancel(); cancel = null; }
   if (state === 'pause' || state === 'flying-in') {
     /* pause: the agents leave EXO and gather into the play icon while everything else slows to a stop over the
-       same time. With reduce motion on, it all stops at once and the icon simply appears */
-    if (RM.matches) { window.__pause(0); setMotion('play'); return; }
+       same time. This runs with reduce motion on too: those visitors only see motion after pressing play themselves */
     window.__pause(OUT_MS);
     setMotion('gathering'); motion.setAttribute('aria-label', 'Play the animation');
     cancel = fly(P, centre(motion), 'out', OUT_MS, () => { cancel = null; setMotion('play'); });
