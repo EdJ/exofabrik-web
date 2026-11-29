@@ -2,7 +2,7 @@
    and paused while the tab is hidden. Each layer registers a tick that receives the elapsed seconds.
    With reduce motion on, the layers draw one still frame (and again after a resize) and nothing moves. */
 {
-const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false, paused = false, windAt = 0, windMs = 0;
+const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false, paused = false, windAt = 0, windMs = 0, rampAt = 0, rampMs = 0;
 /* the page holds still when paused, or with reduce motion on until a visitor presses play */
 const calm = () => paused || (RM.matches && !played);
 window.__anim = f => ticks.push(f);
@@ -17,6 +17,10 @@ function loop(now) {
     const k = (now - windAt) / windMs;
     if (k >= 1) { windMs = 0; paused = true; return; } /* the frame already queued sees the pause and ends the loop */
     dt *= (1 - k) * (1 - k);
+  } else if (rampMs) {
+    /* and the reverse after play: time picks up from a stop to full speed */
+    const k = (now - rampAt) / rampMs;
+    if (k >= 1) rampMs = 0; else dt *= k * k;
   }
   for (const f of ticks) f(dt);
 }
@@ -25,9 +29,21 @@ function start() { if (calm()) { still(); return; } if (!running) { running = tr
 RM.addEventListener('change', start);
 addEventListener('resize', () => { if (calm()) { clearTimeout(st); st = setTimeout(still, 250); } });
 window.__still = still;
-window.__play = () => { played = true; paused = false; windMs = 0; start(); };
-/* pause at once, or over ms milliseconds, easing to a stop */
-window.__pause = ms => { if (ms > 0 && running) { windAt = performance.now(); windMs = ms; } else paused = true; };
+/* the speed the page is running at, 0 to 1, while winding down or picking up */
+const speed = now => windMs ? (1 - Math.min(1, (now - windAt) / windMs)) ** 2 : rampMs ? Math.min(1, (now - rampAt) / rampMs) ** 2 : running ? 1 : 0;
+/* play at once, or over ms milliseconds, easing up to full speed from whatever speed the page is at */
+window.__play = ms => {
+  const now = performance.now(), s = speed(now);
+  played = true; paused = false; windMs = 0;
+  if (ms > 0 && s < 1) { rampMs = ms; rampAt = now - Math.sqrt(s) * ms; } else rampMs = 0;
+  start();
+};
+/* pause at once, or over ms milliseconds, easing to a stop from whatever speed the page is at */
+window.__pause = ms => {
+  const now = performance.now(), s = speed(now);
+  rampMs = 0;
+  if (ms > 0 && running) { windMs = ms; windAt = now - (1 - Math.sqrt(s)) * ms; } else paused = true;
+};
 window.__calm = calm;
 /* start once every layer's script has run and registered its tick */
 if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start); else start();
@@ -493,9 +509,13 @@ function fly(P, at, dir, ms, done, morph) {
         const u = Math.max(0, Math.min(1, ((m.far ? k : Math.min(1, k * mk)) - m.p.mdl) / m.p.mdur)), e = u * u * (3 - 2 * u), w = 1 - e;
         o.globalAlpha = !m.far || u <= 0 || u >= 1 ? 1 : (.22 + .18 * (.5 + .5 * Math.sin(u * m.p.fr * 6.283 + m.p.ph))) + Math.max(0, 1 - u / .1) * .6 + Math.max(0, (u - .85) / .15) * .6;
         /* each bows a little to one side as it moves, so the shape seems to flow rather than tween */
-        const dx = m.tx - m.fx, dy = m.ty - m.fy, len = Math.hypot(dx, dy) || 1, off = m.p.bend * Math.max(16, len * .4);
-        const qx = (m.fx + m.tx) / 2 - dy / len * off, qy = (m.fy + m.ty) / 2 + dx / len * off;
-        o.fillRect(snap(w * w * m.fx + 2 * w * e * qx + e * e * m.tx), snap(w * w * m.fy + 2 * w * e * qy + e * e * m.ty), 1.5, 1.5);
+        /* the pause end of the slide follows its agent's resting orbit, so the bars are already shimmering as they form
+           and still shimmering as they break up */
+        const ob = m.wf || m.wt ? orbit(m.p) : null;
+        const fx = m.fx + (m.wf ? ob.x : 0), fy = m.fy + (m.wf ? ob.y : 0), tx = m.tx + (m.wt ? ob.x : 0), ty = m.ty + (m.wt ? ob.y : 0);
+        const dx = tx - fx, dy = ty - fy, len = Math.hypot(dx, dy) || 1, off = m.p.bend * Math.max(16, len * .4);
+        const qx = (fx + tx) / 2 - dy / len * off, qy = (fy + ty) / 2 + dx / len * off;
+        o.fillRect(snap(w * w * fx + 2 * w * e * qx + e * e * tx), snap(w * w * fy + 2 * w * e * qy + e * e * ty), 1.5, 1.5);
       }
       for (const f of R) {
         const p = f.p; if (p.tone !== t) continue;
@@ -528,18 +548,22 @@ const RING = P.slice(0, 360), GLYPH = P.slice(360);
 const STAY = GLYPH.slice(0, 160), FLYERS = [...RING, ...GLYPH.slice(160)], STAY_SET = new Set(STAY);
 { const r = rng(91); STAY.forEach((p, i) => { p.px = (i % 2 ? 3 : -8) + r() * 5; p.py = -10 + r() * 20; p.mdl = r() * .35; p.mdur = .35 + r() * .25; }); }
 const PAUSE_SHAPE = STAY.map(p => ({ x: p.px, y: p.py, tone: p.tone }));
+let restT = 0;
 /* at rest the pause sign's agents shift in place like EXO's, each orbiting its own spot at its own speed (about 1 in 8
    the other way), but in tighter orbits, so the bars shimmer rather than swarm */
 { const r = rng(57); STAY.forEach(p => { p.orad = .5 + r() * 1.3; p.osp = (.3 + r() * .8) * (r() < .12 ? -1 : 1); p.oph = r() * 6.283; }); }
-let restT = 0;
+/* the orbits run on the page's clock throughout, so they slow and stop with the page and pick up with it */
+const ORB = { x: 0, y: 0 };
+function orbit(p) { const a = p.oph + restT * p.osp; ORB.x = Math.cos(a) * p.orad; ORB.y = Math.sin(a) * p.orad * .85; return ORB; }
 window.__anim(dt => {
-  if (!dt || state !== 'pause' || motion.hidden) return;
+  if (!dt) return;
   restT += dt;
-  STAY.forEach((p, i) => { const a = p.oph + restT * p.osp, q = PAUSE_SHAPE[i]; q.x = p.px + Math.cos(a) * p.orad; q.y = p.py + Math.sin(a) * p.orad * .85; });
+  if (state !== 'pause' || motion.hidden) return;
+  STAY.forEach((p, i) => { const o = orbit(p), q = PAUSE_SHAPE[i]; q.x = p.px + o.x; q.y = p.py + o.y; });
   motionFace.icon(PAUSE_SHAPE);
 });
-const toPlay = c => STAY.map(p => ({ p, fx: c.x + p.px, fy: c.y + p.py, tx: c.x + p.x, ty: c.y + p.y }));
-const toPause = (from, c, far) => STAY.map(p => ({ p, far, fx: from.x + p.x, fy: from.y + p.y, tx: c.x + p.px, ty: c.y + p.py }));
+const toPlay = c => STAY.map(p => ({ p, wf: true, fx: c.x + p.px, fy: c.y + p.py, tx: c.x + p.x, ty: c.y + p.y }));
+const toPause = (from, c, far) => STAY.map(p => ({ p, far, wt: true, fx: from.x + p.x, fy: from.y + p.y, tx: c.x + p.px, ty: c.y + p.py }));
 let cancel = null, state = 'pause';
 function setMotion(s) {
   state = s;
@@ -559,7 +583,7 @@ motion.addEventListener('click', () => {
     cancel = fly(FLYERS, c, 'out', OUT_MS, () => { cancel = null; setMotion('play'); }, toPlay(c));
   } else {
     /* play: everything moves again; the extra agents fly back into EXO and the play sign slides into the bars */
-    window.__play();
+    window.__play(OUT_MS);
     setMotion('flying-in'); motion.setAttribute('aria-label', 'Pause the animation');
     const c = centre(motion);
     cancel = fly(FLYERS, c, 'in', IN_MS, () => { cancel = null; setMotion('pause'); }, toPause(c, c));
