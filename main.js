@@ -2,7 +2,7 @@
    and paused while the tab is hidden. Each layer registers a tick that receives the elapsed seconds.
    With reduce motion on, the layers draw one still frame (and again after a resize) and nothing moves. */
 {
-const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false, paused = false;
+const ticks = [], RM = matchMedia('(prefers-reduced-motion: reduce)'); let last = 0, running = false, st, played = false, paused = false, windAt = 0, windMs = 0;
 /* the page holds still when paused, or with reduce motion on until a visitor presses play */
 const calm = () => paused || (RM.matches && !played);
 window.__anim = f => ticks.push(f);
@@ -11,7 +11,13 @@ function loop(now) {
   requestAnimationFrame(loop);
   if (document.visibilityState !== 'visible') { last = 0; return; }
   if (last && now - last < 12) return;
-  const dt = last ? Math.min(.05, (now - last) / 1000) : 0; last = now;
+  let dt = last ? Math.min(.05, (now - last) / 1000) : 0; last = now;
+  /* winding down after a pause: time slows from full speed to a stop, then the page holds still */
+  if (windMs) {
+    const k = (now - windAt) / windMs;
+    if (k >= 1) { windMs = 0; paused = true; return; } /* the frame already queued sees the pause and ends the loop */
+    dt *= (1 - k) * (1 - k);
+  }
   for (const f of ticks) f(dt);
 }
 function still() { requestAnimationFrame(() => { for (const f of ticks) f(0); }); }
@@ -19,8 +25,9 @@ function start() { if (calm()) { still(); return; } if (!running) { running = tr
 RM.addEventListener('change', start);
 addEventListener('resize', () => { if (calm()) { clearTimeout(st); st = setTimeout(still, 250); } });
 window.__still = still;
-window.__play = () => { played = true; paused = false; start(); };
-window.__pause = () => { paused = true; };
+window.__play = () => { played = true; paused = false; windMs = 0; start(); };
+/* pause at once, or over ms milliseconds, easing to a stop */
+window.__pause = ms => { if (ms > 0 && running) { windAt = performance.now(); windMs = ms; } else paused = true; };
 window.__calm = calm;
 /* start once every layer's script has run and registered its tick */
 if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start); else start();
@@ -513,9 +520,10 @@ function setMotion(s) {
 motion.addEventListener('click', () => {
   if (cancel) { cancel(); cancel = null; }
   if (state === 'pause' || state === 'flying-in') {
-    /* pause: everything stops now; the agents gather into the play icon (instantly with reduce motion on) */
-    window.__pause();
-    if (RM.matches) { setMotion('play'); return; }
+    /* pause: the agents leave EXO and gather into the play icon while everything else slows to a stop over the
+       same time. With reduce motion on, it all stops at once and the icon simply appears */
+    if (RM.matches) { window.__pause(0); setMotion('play'); return; }
+    window.__pause(OUT_MS);
     setMotion('gathering'); motion.setAttribute('aria-label', 'Play the animation');
     cancel = fly(P, centre(motion), 'out', OUT_MS, () => { cancel = null; setMotion('play'); });
   } else {
