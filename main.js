@@ -485,10 +485,13 @@ function fly(P, at, dir, ms, done, morph) {
   const frame = k => {
     o.setTransform(d, 0, 0, d, 0, 0); o.clearRect(0, 0, VW, VH);
     for (let t = 0; t < 3; t++) {
-      o.fillStyle = TONES[t];
+      o.fillStyle = TONES[t]; o.globalAlpha = 1;
       for (const m of M) {
         if (m.p.tone !== t) continue;
-        const u = Math.max(0, Math.min(1, (Math.min(1, k * mk) - m.p.mdl) / m.p.mdur)), e = u * u * (3 - 2 * u), w = 1 - e;
+        /* agents crossing the page to the corner take the whole flight and travel dimmer than those headed into EXO,
+           brightening only as they land */
+        const u = Math.max(0, Math.min(1, ((m.far ? k : Math.min(1, k * mk)) - m.p.mdl) / m.p.mdur)), e = u * u * (3 - 2 * u), w = 1 - e;
+        o.globalAlpha = !m.far || u <= 0 || u >= 1 ? 1 : (.22 + .18 * (.5 + .5 * Math.sin(u * m.p.fr * 6.283 + m.p.ph))) + Math.max(0, 1 - u / .1) * .6 + Math.max(0, (u - .85) / .15) * .6;
         /* each bows a little to one side as it moves, so the shape seems to flow rather than tween */
         const dx = m.tx - m.fx, dy = m.ty - m.fy, len = Math.hypot(dx, dy) || 1, off = m.p.bend * Math.max(16, len * .4);
         const qx = (m.fx + m.tx) / 2 - dy / len * off, qy = (m.fy + m.ty) / 2 + dx / len * off;
@@ -526,7 +529,7 @@ const STAY = GLYPH.slice(0, 160), FLYERS = [...RING, ...GLYPH.slice(160)], STAY_
 { const r = rng(91); STAY.forEach((p, i) => { p.px = (i % 2 ? 3 : -8) + r() * 5; p.py = -10 + r() * 20; p.mdl = r() * .35; p.mdur = .35 + r() * .25; }); }
 const PAUSE_SHAPE = STAY.map(p => ({ x: p.px, y: p.py, tone: p.tone }));
 const toPlay = c => STAY.map(p => ({ p, fx: c.x + p.px, fy: c.y + p.py, tx: c.x + p.x, ty: c.y + p.y }));
-const toPause = (from, c) => STAY.map(p => ({ p, fx: from.x + p.x, fy: from.y + p.y, tx: c.x + p.px, ty: c.y + p.py }));
+const toPause = (from, c, far) => STAY.map(p => ({ p, far, fx: from.x + p.x, fy: from.y + p.y, tx: c.x + p.px, ty: c.y + p.py }));
 let cancel = null, state = 'pause';
 function setMotion(s) {
   state = s;
@@ -569,7 +572,7 @@ play.addEventListener('click', () => {
   motion.hidden = false; setMotion('flying-in'); motion.setAttribute('aria-label', 'Pause the animation');
   if (hadFocus) motion.focus();
   /* most of its agents fly into EXO; the 160 that make the pause bars fly up to the top right and form the sign there */
-  cancel = fly(P.filter(p => !STAY_SET.has(p)), at, 'in', IN_MS, () => { cancel = null; setMotion('pause'); }, toPause(at, centre(motion)));
+  cancel = fly(P.filter(p => !STAY_SET.has(p)), at, 'in', IN_MS, () => { cancel = null; setMotion('pause'); }, toPause(at, centre(motion), true));
 });
 RM.addEventListener('change', show);
 show();
