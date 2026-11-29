@@ -457,20 +457,18 @@ function iconPoints(seed) {
 }
 const snap = v => Math.round(v / 2) * 2;
 function drawIcon(c, P, cx, cy) { for (let t = 0; t < 3; t++) { c.fillStyle = TONES[t]; for (const p of P) if (p.tone === t) c.fillRect(snap(cx + p.x), snap(cy + p.y), 1.5, 1.5); } }
-/* the pause sign: two bars of agents on the same 2 px grid, bone, no ring */
-function drawPause(c, cx, cy) { c.fillStyle = TONES[0]; for (const bx of [-7, 3]) for (let x = 0; x < 4; x += 2) for (let y = -9; y < 9; y += 2) c.fillRect(snap(cx + bx + x), snap(cy + y), 1.5, 1.5); }
 
 /* a button's own canvas: 240 px square centred on it, so a drawn icon is never clipped */
 function face(btn) {
   const cv = btn.querySelector('canvas'), c = cv.getContext('2d'), S = 240;
   const clear = () => { cv.width = cv.height = Math.round(S * d); c.setTransform(d, 0, 0, d, 0, 0); };
-  return { icon(P) { clear(); drawIcon(c, P, S / 2, S / 2); }, pause() { clear(); drawPause(c, S / 2, S / 2); }, none() { clear(); } };
+  return { icon(P) { clear(); drawIcon(c, P, S / 2, S / 2); }, none() { clear(); } };
 }
 function centre(btn) { const b = btn.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }
 
 /* one flight on a full-screen layer. dir 'in': from the icon into EXO, fading as each agent settles.
    dir 'out': from EXO to the icon, appearing as each leaves EXO and staying once it lands. Returns a cancel function. */
-function fly(P, at, dir, ms, done) {
+function fly(P, at, dir, ms, done, morph) {
   const ov = document.createElement('canvas'), o = ov.getContext('2d'), VW = innerWidth, VH = innerHeight;
   Object.assign(ov.style, { position: 'fixed', left: 0, top: 0, width: VW + 'px', height: VH + 'px', pointerEvents: 'none', zIndex: 4 });
   ov.setAttribute('aria-hidden', 'true'); ov.width = Math.round(VW * d); ov.height = Math.round(VH * d); document.body.appendChild(ov);
@@ -481,10 +479,20 @@ function fly(P, at, dir, ms, done) {
     return { p, ax: a.x, ay: a.y, bx: b.x, by: b.y, qx: (a.x + b.x) / 2 - dy / len * p.bend * len, qy: (a.y + b.y) / 2 + dx / len * p.bend * len - len * .18 };
   });
   let t0 = 0, raf = 0, live = true;
+  /* the agents that stay: each slides from its place in one shape to its place in the other, on its own slight delay,
+     finishing within the first 2.8 s whichever way the flight goes */
+  const M = morph || [], mk = ms / OUT_MS;
   const frame = k => {
     o.setTransform(d, 0, 0, d, 0, 0); o.clearRect(0, 0, VW, VH);
     for (let t = 0; t < 3; t++) {
       o.fillStyle = TONES[t];
+      for (const m of M) {
+        if (m.p.tone !== t) continue;
+        const u = Math.max(0, Math.min(1, (Math.min(1, k * mk) - m.p.mdl) / m.p.mdur)), e = u * u * (3 - 2 * u);
+        /* a slight sideways bow while sliding, so the shape seems to flow rather than tween */
+        const bow = Math.sin(Math.PI * e) * m.p.bend * 8;
+        o.fillRect(snap(at.x + m.fx + (m.tx - m.fx) * e + bow), snap(at.y + m.fy + (m.ty - m.fy) * e - bow * .5), 1.5, 1.5);
+      }
       for (const f of R) {
         const p = f.p; if (p.tone !== t) continue;
         let x, y, al = 1;
@@ -509,11 +517,22 @@ function fly(P, at, dir, ms, done) {
 
 const play = document.getElementById('play'), motion = document.getElementById('motion');
 const P = iconPoints(77), playFace = face(play), motionFace = face(motion);
+/* the top-right control is one set of agents throughout. While the page plays it shows the pause sign: a lighter ring
+   (200 of the ring's 360 agents) and two bars (160 of the play sign's 280). The other 280 agents live in EXO; on pause
+   they fly up to fill out the ring and the play sign, and the bars' agents slide into the triangle. On play it reverses. */
+const RING = P.slice(0, 360), GLYPH = P.slice(360);
+const STAY_RING = RING.filter((_, i) => i % 9 < 5), STAY_GLYPH = GLYPH.slice(0, 160);
+const FLYERS = [...RING.filter((_, i) => i % 9 >= 5), ...GLYPH.slice(160)];
+{ const r = rng(91); STAY_GLYPH.forEach((p, i) => { p.px = (i % 2 ? 3 : -8) + r() * 5; p.py = -10 + r() * 20; }); for (const p of [...STAY_RING, ...STAY_GLYPH]) { p.mdl = r() * .35; p.mdur = .35 + r() * .25; } }
+const PAUSE_SHAPE = [...STAY_RING, ...STAY_GLYPH.map(p => ({ x: p.px, y: p.py, tone: p.tone }))];
+const ringStay = STAY_RING.map(p => ({ p, fx: p.x, fy: p.y, tx: p.x, ty: p.y }));
+const toPlay = () => [...ringStay, ...STAY_GLYPH.map(p => ({ p, fx: p.px, fy: p.py, tx: p.x, ty: p.y }))];
+const toPause = () => [...ringStay, ...STAY_GLYPH.map(p => ({ p, fx: p.x, fy: p.y, tx: p.px, ty: p.py }))];
 let cancel = null, state = 'pause';
 function setMotion(s) {
   state = s;
   motion.setAttribute('aria-label', s === 'pause' ? 'Pause the animation' : 'Play the animation');
-  if (s === 'pause') motionFace.pause(); else if (s === 'play') motionFace.icon(P); else motionFace.none();
+  if (s === 'pause') motionFace.icon(PAUSE_SHAPE); else if (s === 'play') motionFace.icon(P); else motionFace.none();
 }
 
 /* the top-right control */
@@ -524,12 +543,12 @@ motion.addEventListener('click', () => {
        same time. This runs with reduce motion on too: those visitors only see motion after pressing play themselves */
     window.__pause(OUT_MS);
     setMotion('gathering'); motion.setAttribute('aria-label', 'Play the animation');
-    cancel = fly(P, centre(motion), 'out', OUT_MS, () => { cancel = null; setMotion('play'); });
+    cancel = fly(FLYERS, centre(motion), 'out', OUT_MS, () => { cancel = null; setMotion('play'); }, toPlay());
   } else {
-    /* play: everything moves again; the icon's agents fly back into EXO */
+    /* play: everything moves again; the extra agents fly back into EXO and the play sign slides into the bars */
     window.__play();
     setMotion('flying-in'); motion.setAttribute('aria-label', 'Pause the animation');
-    cancel = fly(P, centre(motion), 'in', IN_MS, () => { cancel = null; setMotion('pause'); });
+    cancel = fly(FLYERS, centre(motion), 'in', IN_MS, () => { cancel = null; setMotion('pause'); }, toPause());
   }
 });
 
