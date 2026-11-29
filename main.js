@@ -461,7 +461,7 @@ function drawIcon(c, P, cx, cy) { for (let t = 0; t < 3; t++) { c.fillStyle = TO
 /* a button's own canvas: 240 px square centred on it, so a drawn icon is never clipped */
 function face(btn) {
   const cv = btn.querySelector('canvas'), c = cv.getContext('2d'), S = 240;
-  const clear = () => { cv.width = cv.height = Math.round(S * d); c.setTransform(d, 0, 0, d, 0, 0); };
+  const N = Math.round(S * d), clear = () => { if (cv.width !== N) { cv.width = cv.height = N; } c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, S, S); };
   return { icon(P) { clear(); drawIcon(c, P, S / 2, S / 2); }, none() { clear(); } };
 }
 function centre(btn) { const b = btn.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }
@@ -528,6 +528,16 @@ const RING = P.slice(0, 360), GLYPH = P.slice(360);
 const STAY = GLYPH.slice(0, 160), FLYERS = [...RING, ...GLYPH.slice(160)], STAY_SET = new Set(STAY);
 { const r = rng(91); STAY.forEach((p, i) => { p.px = (i % 2 ? 3 : -8) + r() * 5; p.py = -10 + r() * 20; p.mdl = r() * .35; p.mdur = .35 + r() * .25; }); }
 const PAUSE_SHAPE = STAY.map(p => ({ x: p.px, y: p.py, tone: p.tone }));
+/* at rest the pause sign's agents shift in place like EXO's, each orbiting its own spot at its own speed (about 1 in 8
+   the other way), but in tighter orbits, so the bars shimmer rather than swarm */
+{ const r = rng(57); STAY.forEach(p => { p.orad = .5 + r() * 1.3; p.osp = (.3 + r() * .8) * (r() < .12 ? -1 : 1); p.oph = r() * 6.283; }); }
+let restT = 0;
+window.__anim(dt => {
+  if (!dt || state !== 'pause' || motion.hidden) return;
+  restT += dt;
+  STAY.forEach((p, i) => { const a = p.oph + restT * p.osp, q = PAUSE_SHAPE[i]; q.x = p.px + Math.cos(a) * p.orad; q.y = p.py + Math.sin(a) * p.orad * .85; });
+  motionFace.icon(PAUSE_SHAPE);
+});
 const toPlay = c => STAY.map(p => ({ p, fx: c.x + p.px, fy: c.y + p.py, tx: c.x + p.x, ty: c.y + p.y }));
 const toPause = (from, c, far) => STAY.map(p => ({ p, far, fx: from.x + p.x, fy: from.y + p.y, tx: c.x + p.px, ty: c.y + p.py }));
 let cancel = null, state = 'pause';
